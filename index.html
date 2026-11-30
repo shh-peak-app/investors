@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>PEAK Investor Metrics</title>
+<style>
+:root{color-scheme:light dark;--bg:#f9f9f7;--panel:#fff;--fg:#0b0b0b;--muted:#6f6d68;--line:rgba(11,11,11,.12);--accent:#2a78d6;--bad:#8e2626}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0b0b;--panel:#1a1a19;--fg:#f0efec;--muted:#a3a19b;--line:rgba(255,255,255,.12);--accent:#3987e5;--bad:#ec7e7e}}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+form{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:28px;width:100%;max-width:360px;box-sizing:border-box}
+h1{font-size:1.25rem;margin:0 0 4px}p{margin:0 0 20px;color:var(--muted);font-size:.875rem}
+label{display:block;font-size:.8rem;color:var(--muted);margin-bottom:6px}
+input[type=password]{width:100%;box-sizing:border-box;font:inherit;font-size:1rem;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+.rm{display:flex;gap:8px;align-items:center;margin:12px 0 18px;font-size:.85rem;color:var(--muted)}
+button{width:100%;font:inherit;font-weight:600;padding:10px;border:0;border-radius:8px;background:var(--accent);color:#fff;cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}
+.err{color:var(--bad);font-size:.85rem;min-height:1.2em;margin:10px 0 0}
+</style>
+</head>
+<body>
+<main>
+<form id="f" hidden>
+  <h1>PEAK Investor Metrics</h1>
+  <p>Enter the password to view the dashboard.</p>
+  <label for="pw">Password</label>
+  <input id="pw" type="password" autocomplete="current-password" required>
+  <label class="rm"><input id="rm" type="checkbox"> Remember on this device</label>
+  <button id="go" type="submit">View dashboard</button>
+  <div class="err" id="err" role="alert"></div>
+</form>
+</main>
+<script>
+(function(){
+  const SALT = "gsymZaXDWsG3BbDtNrO2Qw==", ITER = 600000, KEY_STORE = "peak-investors-key";
+  const b = s => Uint8Array.from(atob(s.trim()), c => c.charCodeAt(0));
+  const store = (() => { try { return window.localStorage; } catch (e) { return null; } })();
+  const get = f => fetch(f + '?v=' + Date.now(), {cache: 'no-store'}).then(r => { if (!r.ok) throw new Error('load'); return r.text(); });
+  const files = Promise.all([get('app.enc'), get('data.enc')]);
+  async function dec(key, s) {
+    const all = b(s), pt = await crypto.subtle.decrypt({name: 'AES-GCM', iv: all.slice(0, 12)}, key, all.slice(12));
+    const stream = new Blob([pt]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(stream).text();
+  }
+  async function unlock(raw) {
+    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+    const [a, d] = await files;
+    const data = await dec(key, d);
+    return (await dec(key, a)).replace('__IV_DATA_JSON__', () => data);
+  }
+  const show = html => { document.open(); document.write(html); document.close(); };
+  const form = document.getElementById('f');
+  const saved = (() => { try { return store && store.getItem(KEY_STORE); } catch (e) { return null; } })();
+  (saved ? unlock(b(saved)).then(show) : Promise.reject()).catch(() => {
+    try { saved && store.removeItem(KEY_STORE); } catch (e) {}
+    form.hidden = false; document.getElementById('pw').focus();
+  });
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const go = document.getElementById('go'), err = document.getElementById('err');
+    const remember = document.getElementById('rm').checked;
+    go.disabled = true; err.textContent = ''; go.textContent = 'Opening…';
+    try {
+      const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(document.getElementById('pw').value), 'PBKDF2', false, ['deriveBits']);
+      const raw = new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: b(SALT), iterations: ITER}, base, 256));
+      const html = await unlock(raw);
+      if (remember && store) { try { store.setItem(KEY_STORE, btoa(String.fromCharCode(...raw))); } catch (e) {} }
+      show(html);
+    } catch (e) {
+      go.disabled = false; go.textContent = 'View dashboard';
+      err.textContent = e && e.message === 'load' ? 'Couldn’t load the dashboard. Check your connection and try again.' : 'That password isn’t right. Try again.';
+    }
+  });
+})();
+</script>
+</body>
+</html>
